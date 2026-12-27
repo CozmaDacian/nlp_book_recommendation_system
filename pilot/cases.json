@@ -1,0 +1,77 @@
+[
+  {
+    "id": "ro-wikisource",
+    "language": "ro",
+    "title": "Ciocoii vechi și noi",
+    "author": "Nicolae Filimon",
+    "book_id": 45,
+    "source": "wikisource",
+    "chapter": "Ciocoii vechi și noi/Prolog",
+    "wikipedia_title": "Ciocoii vechi și noi",
+    "rights_note": "Original Romanian text by Nicolae Filimon (1819–1865), from the Romanian Wikisource transcription."
+  },
+  {
+    "id": "en-gutenberg",
+    "language": "en",
+    "title": "The Hound of the Baskervilles",
+    "author": "Arthur Conan Doyle",
+    "book_id": 90792,
+    "source": "gutenberg",
+    "ebook_id": 2852,
+    "wikipedia_title": "The Hound of the Baskervilles",
+    "rights_note": "Original English novel by Arthur Conan Doyle (1859–1930), Project Gutenberg ebook 2852."
+  },
+  {
+    "id": "ro-translation",
+    "language": "ro",
+    "title": "Câinele din Baskerville",
+    "author": "Arthur Conan Doyle",
+    "book_id": 90792,
+    "source": "fixture",
+    "fixture": "wrong_language"
+  },
+  {
+    "id": "en-same-title",
+    "language": "en",
+    "title": "The Crossing",
+    "author": "Fixture Author One",
+    "source": "fixture",
+    "fixture": "title_collision"
+  },
+  {
+    "id": "ro-review-only",
+    "language": "ro",
+    "title": "Podul de acasă",
+    "source": "fixture",
+    "fixture": "review_only",
+    "reviews": [
+      "Pentru mine, exilul și dorul de casă sunt temele centrale ale poveștii.",
+      "După ani de exil, eroina se întoarce și învață din nou să aparțină unei comunități."
+    ]
+  },
+  {
+    "id": "en-review-only",
+    "language": "en",
+    "title": "Letters to the Shore",
+    "source": "fixture",
+    "fixture": "review_only",
+    "reviews": [
+      "The story explores grief after the death of a sibling.",
+      "What stayed with me was how the family learns to carry their grief together."
+    ]
+  },
+  {
+    "id": "ro-missing",
+    "language": "ro",
+    "title": "Fără urme în catalog",
+    "source": "fixture",
+    "fixture": "missing"
+  },
+  {
+    "id": "en-missing",
+    "language": "en",
+    "title": "The Missing Catalogue Entry",
+    "source": "fixture",
+    "fixture": "missing"
+  }
+]
