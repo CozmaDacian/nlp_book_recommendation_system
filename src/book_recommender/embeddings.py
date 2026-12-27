@@ -13,8 +13,8 @@ from sqlalchemy.dialects.postgresql import insert as upsert
 from .constants import (
     BGE_DIMENSIONS, BGE_MAX_TOKENS, BGE_MODEL, BGE_REPOSITORY, BGE_REVISION, PREPROCESSING_VERSION,
 )
-from .db.models import Edition
-from .db.platform import active_builds, builds, documents, passages, vectors
+from .database.models import Edition
+from .database.platform import active_builds, builds, documents, passages, vectors
 from .jobs import checkpoint, enqueue, finish, lock_claim, now
 
 

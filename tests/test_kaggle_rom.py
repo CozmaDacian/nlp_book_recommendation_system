@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from book_recommender.kaggle_rom import prepare
+from book_recommender.collection.kaggle_rom import prepare
 
 
 def test_kaggle_prepares_only_approved_works_and_keeps_target_id(tmp_path):

@@ -10,7 +10,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from .constants import JOB_LEASE as LEASE, MAX_JOB_ATTEMPTS as MAX_ATTEMPTS
-from .db.platform import jobs
+from .database.platform import jobs
 
 
 class LostClaim(RuntimeError):

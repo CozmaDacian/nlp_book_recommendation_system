@@ -16,7 +16,7 @@ from zipfile import ZipFile
 from defusedxml.ElementTree import fromstring
 from defusedxml.common import DefusedXmlException
 
-from .constants import LANGUAGE_ALIASES, TEI_NAMESPACE, XML_ID
+from ..constants import LANGUAGE_ALIASES, TEI_NAMESPACE, XML_ID
 
 
 def clean(value):
@@ -54,6 +54,7 @@ class TextRecord:
     edition_id: str | None = None
     target_work_id: int | None = None
     source_url: str | None = None
+    is_excerpt: bool = False
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,7 @@ class ReviewRecord:
     rating: float | None = None
     title: str | None = None
     reviewed_at: datetime | None = None
+    target_work_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -236,7 +238,7 @@ class TranscribedJSONL:
                 language(row.get("language")) or "und", clean(row.get("text")),
                 isbn(row.get("isbn")), clean(row.get("catalog_provider")) or None,
                 clean(row.get("edition_id")) or None,
-                work_id, clean(row.get("source_url")) or None,
+                work_id, clean(row.get("source_url")) or None, row.get("is_excerpt") is True,
             )
 
 
@@ -261,7 +263,14 @@ class JSONReviews:
                     )
                 elif self.provider == "amazon-books":
                     key = clean(row.get("parent_asin") or row.get("asin"))
-                    fingerprint = json.dumps(row, sort_keys=True, ensure_ascii=False)
+                    fingerprint = json.dumps(
+                        {key: value for key, value in row.items() if key != "catalog_work_id"},
+                        sort_keys=True, ensure_ascii=False,
+                    )
+                    target = row.get("catalog_work_id")
+                    if target is not None and (type(target) is not int or target < 1):
+                        yield RejectedRecord("Expected a positive catalog_work_id")
+                        continue
                     timestamp = row.get("timestamp")
                     yield ReviewRecord(
                         sha256(fingerprint.encode()).hexdigest(), clean(row.get("text")),
@@ -269,6 +278,7 @@ class JSONReviews:
                         float(row["rating"]) if row.get("rating") is not None else None,
                         clean(row.get("title")) or None,
                         datetime.fromtimestamp(timestamp / 1000, tz=timezone.utc) if timestamp else None,
+                        target,
                     )
                 elif clean(row.get("domain")).lower() in {"book", "books"}:
                     split = re.match(r"^(train|validation|test|unlabeled)(?:[-.]|$)", path.name)
@@ -312,5 +322,7 @@ SOURCES = {
     "pop-lite-text": SourceSpec("pop-lite", TranscribedJSONL(), "text", True),
     "goodreads-reviews": SourceSpec("goodreads", JSONReviews("goodreads"), "reviews", True),
     "amazon-books-reviews": SourceSpec("amazon-books", JSONReviews("amazon-books"), "reviews", True),
+    "goodreads-paired-reviews": SourceSpec("goodreads", JSONReviews("goodreads"), "reviews", True),
+    "amazon-books-paired-reviews": SourceSpec("amazon-books", JSONReviews("amazon-books"), "reviews", True),
     "roit-xmasa": SourceSpec("roit-xmasa", JSONReviews("roit-xmasa"), "reviews", True),
 }

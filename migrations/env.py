@@ -3,8 +3,8 @@ from os import environ
 
 from alembic import context
 
-from book_recommender.db.database import create_database_engine
-from book_recommender.db.platform import metadata
+from book_recommender.database.database import create_database_engine
+from book_recommender.database.platform import metadata
 
 
 def run_migrations() -> None:

@@ -1,12 +1,12 @@
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
-    BigInteger, CheckConstraint, Column, DateTime, ForeignKey, Identity, Index, Integer,
+    BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey, Identity, Index, Integer,
     Numeric, Table, Text, UniqueConstraint, func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 
-from ..constants import BGE_DIMENSIONS, BGE_MODEL
-from ..literary_core import STYLE_DIMENSIONS
+from ..constants import BGE_DIMENSIONS, BGE_MODEL, STYLE_DIMENSIONS
+
 from .models import Base
 
 metadata = Base.metadata
@@ -32,6 +32,7 @@ book_links = Table(
     Column("language_code", Text),
     Column("url", Text, nullable=False),
     Column("revision", Text),
+    Column("verification", JSONB(none_as_null=True)),
     UniqueConstraint("work_id", "url", name="uq_book_links_work_url"),
     CheckConstraint(
         "(kind = 'reference' AND scope IS NULL) OR "
@@ -88,6 +89,7 @@ documents = Table(
     Column("language_code", Text, nullable=False),
     Column("title", Text, nullable=False),
     Column("text_sha256", Text, nullable=False),
+    Column("is_excerpt", Boolean, nullable=False, server_default="false"),
     UniqueConstraint("release_id", "external_id", name="uq_text_documents_release_id_external_id"),
 )
 

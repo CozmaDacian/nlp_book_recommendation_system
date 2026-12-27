@@ -11,12 +11,12 @@ from sqlalchemy import select, text
 
 from .book_links import import_book_links, seed_gutenberg_links
 from .constants import BGE_MODEL, MAX_PAGE_SIZE, REVIEW_USES
-from .db.database import create_database_engine
-from .db.platform import jobs, vectors
+from .database.database import create_database_engine
+from .database.platform import jobs, vectors
 from .embeddings import BGEEmbedder, current_build, encode_checked, enqueue_build, retrieve
 from .ingest import artifact_path, register
 from .metadata import apply_annotations, backfill
-from .sources import SOURCES, json_records, language
+from .collection.sources import SOURCES, json_records, language
 from .worker import process_one
 
 

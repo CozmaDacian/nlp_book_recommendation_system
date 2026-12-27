@@ -4,13 +4,13 @@ from itertools import batched
 import re
 from urllib.parse import urlsplit
 
-from sqlalchemy import func, literal, select
+from sqlalchemy import bindparam, func, literal, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from .constants import BOOK_LINK_KINDS, BOOK_TEXT_LINK_SCOPES, GUTENBERG_EBOOK_URL, SOURCE_BATCH_SIZE
-from .db.models import Edition, EditionSourceIdentifier, Work
-from .db.platform import book_links
-from .sources import clean, json_records, language
+from .database.models import Edition, EditionSourceIdentifier, Work
+from .database.platform import book_links
+from .collection.sources import clean, json_records, language
 
 
 def link_record(record):
@@ -31,9 +31,13 @@ def link_record(record):
     if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
             or parsed.password is not None or any(char.isspace() for char in url) or len(url) > 2048):
         raise ValueError(f"Book {work_id} needs a valid HTTPS source URL")
+    verification = record.get("verification")
+    if verification is not None and not isinstance(verification, dict):
+        raise ValueError(f"Book {work_id} verification must be an object")
     return {
         "work_id": work_id, "source": source, "kind": kind, "scope": scope, "url": url,
         "language_code": language(record.get("language")), "revision": clean(record.get("revision")) or None,
+        "verification": verification,
     }
 
 
@@ -54,6 +58,23 @@ def import_book_links(engine, path):
                 index_elements=[book_links.c.work_id, book_links.c.url],
             )
             inserted += inserted_count(conn, stmt)
+            # Refresh audited links without changing unaudited existing links.
+            audited = [{"p_work": r["work_id"], "p_url": r["url"], "p_verification": r["verification"]}
+                       for r in batch if r["verification"] is not None]
+            if audited:
+                stmt = update(book_links).where(
+                    book_links.c.work_id == bindparam("p_work"), book_links.c.url == bindparam("p_url"),
+                ).values(verification=bindparam("p_verification"))
+                conn.execute(stmt, audited)
+            reclassified = [{"p_work": r["work_id"], "p_url": r["url"], "p_kind": r["kind"],
+                             "p_scope": r["scope"]} for r in batch if r["verification"] is not None
+                            and (r["kind"] == "text" or
+                                 r["verification"].get("rights") == "copyright_or_permission_notice")]
+            if reclassified:
+                stmt = update(book_links).where(
+                    book_links.c.work_id == bindparam("p_work"), book_links.c.url == bindparam("p_url"),
+                ).values(kind=bindparam("p_kind"), scope=bindparam("p_scope"))
+                conn.execute(stmt, reclassified)
     return inserted
 
 

@@ -14,10 +14,10 @@ from sqlalchemy.dialects.postgresql import insert
 from .constants import (
     BOOK_LABEL_FIELDS, GOODREADS_GENRES, SOURCE_BATCH_SIZE, TEI_NAMESPACE as TEI, XML_ID,
 )
-from .db.models import Edition, EditionSourceIdentifier
-from .db.platform import book_details, releases
+from .database.models import Edition, EditionSourceIdentifier
+from .database.platform import book_details, releases
 from .ingest import artifact_path
-from .sources import clean, input_lines, json_records
+from .collection.sources import clean, input_lines, json_records
 
 def year_value(value):
     match = re.fullmatch(r"(\d{4})(?:-\d{2}-\d{2})?", clean(value))

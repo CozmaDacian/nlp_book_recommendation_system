@@ -9,15 +9,16 @@ from sqlalchemy import Text, cast, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
 
 from .constants import (
+    LITERARY_PROFILE_VERSION,
     BGE_MODEL, BOOK_LABEL_FIELDS, CATALOG_LABEL_FIELDS, LOCAL_HOSTS, MAX_PAGE_SIZE,
     MAX_QUERY_LENGTH, PAGE_SIZE, REVIEW_USES,
 )
-from .db.database import create_database_engine
-from .db.models import Edition, Work
-from .db.platform import book_details, book_links, documents, embeddings_bge_m3, literary_profiles, passages, releases, reviews
-from .literary_core import PROFILE_VERSION
+from .database.database import create_database_engine
+from .database.models import Edition, Work
+from .database.platform import book_details, book_links, documents, embeddings_bge_m3, literary_profiles, passages, releases, reviews
+
 from .embeddings import BGEEmbedder, EmbeddingServiceError, current_build, encode_checked
-from .sources import language
+from .collection.sources import language
 
 Limit = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
 embedder = BGEEmbedder()
@@ -210,12 +211,12 @@ def book(book_id: int, conn: Database):
 
 @app.get("/v1/books/{book_id}/text")
 def book_text(book_id: int, conn: Database, lang: str | None = None):
-    stmt = select(documents.c.id, documents.c.language_code).join(
+    stmt = select(documents.c.id, documents.c.language_code, documents.c.is_excerpt).join(
         Edition, documents.c.edition_id == Edition.id,
     ).where(Edition.work_id == book_id)
     if lang:
         stmt = stmt.where(documents.c.language_code == language(lang))
-    document = conn.execute(stmt.order_by(documents.c.id.desc()).limit(1)).one_or_none()
+    document = conn.execute(stmt.order_by(documents.c.is_excerpt, documents.c.id.desc()).limit(1)).one_or_none()
     if document is None:
         raise HTTPException(404, "No digitized text is available for this book and language")
     chunks = conn.execute(select(passages.c.start_char, passages.c.end_char, passages.c.body).where(
@@ -228,14 +229,15 @@ def book_text(book_id: int, conn: Database, lang: str | None = None):
             raise HTTPException(500, "The stored text has a missing passage")
         parts.append(chunk.body[max(0, end - chunk.start_char):])
         end = max(end, chunk.end_char)
-    return {"book_id": book_id, "language": document.language_code, "text": "".join(parts)}
+    return {"book_id": book_id, "language": document.language_code,
+            "is_excerpt": document.is_excerpt, "text": "".join(parts)}
 
 
 @app.get("/v1/books/{book_id}/literary-profile")
 def literary_profile(book_id: int, conn: Database, lang: str | None = None, include_vectors: bool = False):
     stmt = select(literary_profiles).join(documents, documents.c.id == literary_profiles.c.document_id).join(
         Edition, Edition.id == documents.c.edition_id,
-    ).where(Edition.work_id == book_id, literary_profiles.c.version == PROFILE_VERSION)
+    ).where(Edition.work_id == book_id, literary_profiles.c.version == LITERARY_PROFILE_VERSION)
     if lang:
         stmt = stmt.where(documents.c.language_code == language(lang))
     row = conn.execute(stmt.order_by(documents.c.id.desc()).limit(1)).mappings().one_or_none()
@@ -262,6 +264,7 @@ def links_for_book(
     stmt = select(
         book_links.c.id, book_links.c.source, book_links.c.kind, book_links.c.scope,
         book_links.c.language_code.label("language"), book_links.c.url, book_links.c.revision,
+        book_links.c.verification,
     ).where(book_links.c.work_id == book_id, book_links.c.id > after)
     if kind:
         stmt = stmt.where(book_links.c.kind == kind)

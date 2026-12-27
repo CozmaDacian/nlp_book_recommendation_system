@@ -8,7 +8,7 @@ from alembic.config import Config
 from psycopg import sql
 from sqlalchemy.engine import make_url
 
-from book_recommender.db.database import create_database_engine, create_session_factory
+from book_recommender.database.database import create_database_engine, create_session_factory
 
 
 @pytest.fixture(scope="session")

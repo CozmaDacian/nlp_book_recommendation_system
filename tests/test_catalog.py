@@ -4,7 +4,7 @@ from psycopg import errors
 from sqlalchemy import inspect
 from sqlalchemy.exc import IntegrityError
 
-from book_recommender.db.models import (
+from book_recommender.database.models import (
     Edition,
     EditionSourceIdentifier,
     Work,

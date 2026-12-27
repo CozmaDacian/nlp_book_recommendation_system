@@ -12,8 +12,8 @@ from sqlalchemy import select, update
 from book_recommender import api
 from book_recommender.book_links import import_book_links, seed_gutenberg_links
 from book_recommender.cli import create_index
-from book_recommender.constants import BGE_DIMENSIONS, BGE_MODEL
-from book_recommender.db.platform import active_builds, jobs, passages
+from book_recommender.constants import BGE_DIMENSIONS, BGE_MODEL, STYLE_DIMENSIONS
+from book_recommender.database.platform import active_builds, jobs, passages
 from book_recommender.embeddings import enqueue_build
 from book_recommender.ingest import register
 from book_recommender.jobs import LostClaim, claim, enqueue, lock_claim, now
@@ -183,9 +183,9 @@ def test_imports_rest_and_bilingual_vector_builds(catalog_engine, alembic_config
 
 
 def test_bulk_catalog_updates_preserve_ids(catalog_engine, alembic_config):
-    from book_recommender.db.models import Edition, Work
+    from book_recommender.database.models import Edition, Work
     from book_recommender.ingest import bulk_catalog
-    from book_recommender.sources import CatalogRecord
+    from book_recommender.collection.sources import CatalogRecord
 
     command.upgrade(alembic_config, "head")
     with catalog_engine.begin() as conn:

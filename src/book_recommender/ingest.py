@@ -15,10 +15,10 @@ from sqlalchemy.dialects.postgresql import insert as upsert
 
 from .constants import PASSAGE_STEP_WORDS as CHUNK_STEP, PASSAGE_WORDS as CHUNK_WORDS, SOURCE_BATCH_SIZE as BATCH_SIZE
 from .book_links import link_record
-from .db.models import Edition, EditionSourceIdentifier, Work, WorkSourceIdentifier
-from .db.platform import book_links, documents, issues, passages, releases, reviews
+from .database.models import Edition, EditionSourceIdentifier, Work, WorkSourceIdentifier
+from .database.platform import book_links, documents, issues, passages, releases, reviews
 from .jobs import checkpoint, enqueue, finish, lock_claim
-from .sources import CatalogRecord, RejectedRecord, ReviewRecord, SOURCES, TextRecord
+from .collection.sources import CatalogRecord, RejectedRecord, ReviewRecord, SOURCES, TextRecord
 
 
 def artifact_path(relative):
@@ -155,7 +155,7 @@ def save_record(conn, spec, release_id, record):
         doc = conn.execute(upsert(documents).values(
             release_id=release_id, edition_id=edition_id, external_id=record.external_id,
             language_code=record.language_code, title=record.title,
-            text_sha256=sha256(body.encode()).hexdigest(),
+            text_sha256=sha256(body.encode()).hexdigest(), is_excerpt=record.is_excerpt,
         ).on_conflict_do_nothing(index_elements=[
             documents.c.release_id, documents.c.external_id
         ]).returning(documents.c.id)).scalar_one_or_none()
@@ -174,7 +174,7 @@ def save_record(conn, spec, release_id, record):
     raise TypeError("Unsupported source record type")
 
 
-def bulk_reviews(conn, provider, release_id, group):
+def bulk_reviews(conn, provider, release_id, group, *, require_book_text=False):
     keys = {
         record.source_book_id for record in group
         if isinstance(record, ReviewRecord) and record.source_book_id
@@ -189,6 +189,18 @@ def bulk_reviews(conn, provider, release_id, group):
         )
     } if keys else {}
 
+    with_text = set()
+    if require_book_text:
+        work_ids = {work_id for _, work_id in linked.values()}
+        work_ids.update(record.target_work_id for record in group
+                        if isinstance(record, ReviewRecord) and record.target_work_id is not None)
+        with_text = set(conn.execute(select(Edition.work_id).join(
+            documents, documents.c.edition_id == Edition.id
+        ).join(passages, passages.c.document_id == documents.c.id).where(
+            Edition.work_id.in_(work_ids)
+        ).distinct()).scalars())
+        linked = {key: pair for key, pair in linked.items() if pair[1] in with_text}
+
     values, failures = [], {}
     for index, record in enumerate(group):
         if isinstance(record, RejectedRecord):
@@ -201,8 +213,15 @@ def bulk_reviews(conn, provider, release_id, group):
             failures[index] = "Invalid rating on a five-star scale"
             continue
         edition_id, work_id = linked.get(record.source_book_id, (None, None))
+        if require_book_text and record.target_work_id is not None:
+            if record.target_work_id in with_text and work_id in (None, record.target_work_id):
+                work_id = record.target_work_id
+            else:
+                edition_id, work_id = None, None
         if work_id is None:
             failures[index] = "Review has no verified catalog match"
+            if require_book_text:
+                continue
         values.append({
             "release_id": release_id, "provider": provider, "external_id": record.external_id,
             "source_book_id": record.source_book_id, "edition_id": edition_id, "work_id": work_id,
@@ -365,7 +384,10 @@ def run_import(engine, job):
                 conn.execute(text("SELECT pg_advisory_xact_lock(212009001)"))
             failures = None
             if spec.kind == "reviews":
-                failures = bulk_reviews(conn, spec.provider, release.id, group)
+                failures = bulk_reviews(
+                    conn, spec.provider, release.id, group,
+                    require_book_text=release.provider in {"amazon-books-paired-reviews", "goodreads-paired-reviews"},
+                )
             elif spec.provider == "openlibrary":
                 failures = bulk_catalog(
                     conn, group, provider=spec.provider, editions=release.provider == "openlibrary-editions"
