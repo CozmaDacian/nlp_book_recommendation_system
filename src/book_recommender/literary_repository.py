@@ -16,17 +16,18 @@ from .literary_core import PROFILE_VERSION
 
 def samples(conn):
     rows = conn.execute(text("""
-        WITH reviewed AS (SELECT DISTINCT work_id FROM book_reviews WHERE work_id IS NOT NULL),
-        canonical AS (
+        WITH canonical AS MATERIALIZED (
             SELECT DISTINCT ON (e.work_id,d.language_code) e.work_id,d.id,d.title,
-                   d.language_code AS lang,r.work_id IS NOT NULL AS reviewed
+                   d.language_code AS lang
             FROM text_documents d JOIN editions e ON e.id=d.edition_id
-            LEFT JOIN reviewed r ON r.work_id=e.work_id
             WHERE d.language_code IN ('ro','en') ORDER BY e.work_id,d.language_code,d.id DESC
+        ), priority AS MATERIALIZED (
+            SELECT c.*, EXISTS (SELECT 1 FROM book_reviews r WHERE r.work_id=c.work_id) AS reviewed
+            FROM canonical c
         ), ranked AS (
             SELECT *, row_number() OVER (PARTITION BY lang ORDER BY reviewed DESC,
                 CASE WHEN work_id IN (45,71,76,102,120,120098) THEN 0 ELSE 1 END, work_id) AS rank
-            FROM canonical
+            FROM priority
         )
         SELECT work_id,id,title,lang,reviewed FROM ranked WHERE rank <= 6 ORDER BY lang,rank
     """)).mappings().all()

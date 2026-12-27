@@ -246,7 +246,7 @@ def literary_profile(book_id: int, conn: Database, lang: str | None = None, incl
         vector = row[field]
         result[f"{field}_dimensions"] = len(vector) if vector is not None else None
         if include_vectors:
-            result[field] = vector.tolist() if vector is not None else None
+            result[field] = list(vector) if vector is not None else None
     return result
 
 
