@@ -7,10 +7,10 @@ A local research catalog for books, authors, genres, themes, writing style, full
 Start Docker Desktop and run this from the repository root.
 
 ```powershell
-pwsh -File .\Start-Local.ps1
+docker compose up -d --build --wait db
 ```
 
-The start script builds and starts the container. PostgreSQL stays inside the container. Alembic applies any pending migrations before FastAPI starts. You can set `API_PORT` in `.env` if port 8080 is already in use.
+PostgreSQL stays inside the container. Alembic applies any pending migrations before FastAPI starts. You can set `API_PORT` in `.env` if port 8080 is already in use.
 
 Open [FastAPI docs](http://127.0.0.1:8080/docs) and choose **Try it out**. The API has no token and is for use on this machine.
 
@@ -19,7 +19,7 @@ Open [FastAPI docs](http://127.0.0.1:8080/docs) and choose **Try it out**. The A
 | `GET /v1/books` | Browse books or search by title, author, or label. Filter with `author`, `year`, `lang`, `genre`, or `theme`. |
 | `GET /v1/books?q=...&mode=semantic` | Find books by meaning with BGE-M3. Results include a matching excerpt. Use `lang=ro` or `lang=en` to limit the passage language. |
 | `GET /v1/books/{book_id}` | Read a book's authors, year, languages, and labels. |
-| `GET /v1/books/{book_id}/text` | Read digitized text when available. Choose a language with `lang`. |
+| `GET /v1/books/{book_id}/text` | Read a digitized text or writing sample. Choose a language with `lang`. The response marks samples with `is_excerpt`. |
 | `GET /v1/books/{book_id}/links` | Browse source links and filter with `kind=reference`, `kind=text`, or `lang`. |
 | `GET /v1/labels` | List every genre and theme currently used in the catalog. |
 | `GET /v1/genres/{genre}/books` | Browse books in a genre and use `next_cursor` to continue. Genre names are case-insensitive. |
@@ -65,55 +65,32 @@ The CLI also supports synchronous dataset imports, BGE-M3 builds, and search eva
 
 Stop the app and PostgreSQL with `docker compose stop db`. The data volume persists.
 
-## Optional bilingual enrichment pilot
+## Dataset notebooks
 
-The [pilot guide](pilot/README.md) runs the local LM Studio agent with Wikipedia, Wikisource, and Project Gutenberg. It stages a test report and leaves the live catalog unchanged.
+Open the notebooks under `notebooks/texts_scrapping/` in Jupyter with a Python 3.12 kernel and start Docker Desktop. Each source has its own editable notebook. The database connection, models, and tables are in `src/book_recommender/database/`. Source parsing, acquisition, and matching live in `src/book_recommender/collection/`. Alembic migrations are in `migrations/`.
 
-## Import approved Romanian texts from Kaggle
+| Source | Notebook |
+| --- | --- |
+| Project Gutenberg writing excerpts | [Gutenberg](notebooks/texts_scrapping/01-gutenberg.ipynb) |
+| Romanian Wikisource via Kaggle | [Wikisource](notebooks/texts_scrapping/02-wikisource-kaggle.ipynb) |
+| Romanian Stories and Other Texts | [ROST](notebooks/texts_scrapping/03-rost.ipynb) |
+| LUMRO Romanian novels | [LUMRO](notebooks/texts_scrapping/04-lumro.ipynb) |
+| ELTeC Romanian and English | [ELTeC](notebooks/texts_scrapping/05-eltec.ipynb) |
+| UCSD Goodreads reviews | [Goodreads](notebooks/texts_scrapping/06-goodreads.ipynb) |
+| Amazon Books reviews | [Amazon Books](notebooks/texts_scrapping/07-amazon-books.ipynb) |
+| PostgreSQL backup and restore | [Catalog transfer](notebooks/texts_scrapping/08-catalog-transfer.ipynb) |
+| Audit Amazon–Gutenberg matches | [Matching audit](notebooks/texts_scrapping/09-amazon-gutenberg-matching.ipynb) |
+| Discover Wikimedia text candidates | [Reviewed-book source discovery](notebooks/texts_scrapping/10-reviewed-books-source-discovery.ipynb) |
+| Model-directed catalog search with MCP | [Multisource book search](notebooks/texts_scrapping/11-multisource-book-search.ipynb) |
 
-Download the [Romanian Wikisource Literature Corpus](https://www.kaggle.com/datasets/crischir/romanian-wikisource-literature-corpus) to `data/kaggle/`. Its rows include poems, sketches, and excerpts alongside books. The approved manifest chooses exact title and author matches and can attach a source edition to an existing book ID. Review the original text's rights and completeness before adding more entries to the manifest.
+Run the text notebooks before importing paired reviews. The paired review importers require a catalog work with stored passages. The Goodreads files and catalog backups are private research data. The RoIt-XMASA book reviews already in the catalog lack book IDs and remain unpaired.
 
-```powershell
-docker compose exec -T db python -m book_recommender.kaggle_rom --help
-# Run preparation with a local Python 3.12 environment. The container mounts data read-only.
-$env:PYTHONPATH = Join-Path (Get-Location).Path 'src'
-python -m book_recommender.kaggle_rom data/kaggle/romanian-wikisource-literature-corpus.zip scripts/kaggle-rom-approved.json data/kaggle/approved-romanian-v1.jsonl
-docker compose exec -T db python -m book_recommender.cli import wikisource-text kaggle-ro-2020-approved-v1 kaggle/approved-romanian-v1.jsonl --source-url https://www.kaggle.com/datasets/crischir/romanian-wikisource-literature-corpus --terms-url https://ro.wikisource.org/wiki/Wikisource:Drepturi_de_autor --research-use authorized
-```
+## Link discovery and rights
 
-RoIt-XMASA supplies Romanian and Italian review text and star ratings. The labeled book splits lack book IDs. They remain unlinked until there is reliable evidence for a specific work. [RoIt-XMASA dataset](https://huggingface.co/datasets/avramandrei/RoIt-XMASA)
+The parallel search and rights audit are in notebooks 14 and 15. Notebook 16 prepares audited links and can import them by setting `RUN_IMPORT=True`. The API exposes each book's links at `/v1/books/{book_id}/links`, including available verification evidence. Catalog references can be restricted or have unknown rights. A Gutenberg public-domain claim applies to the US and needs review for other jurisdictions.
 
-## Transfer the complete catalog
+## Database export
 
-The custom-format PostgreSQL archive contains works, editions, books' full text and passages, reviews, source links, annotations, Alembic state, and the stored vectors. Keep the dump and its checksum together in private storage. The archive contains the academic-use Goodreads review dataset. It excludes the original download files and the model weights cache. Copy those folders separately if you need to repeat source imports or run entirely offline.
+PostgreSQL runs in the Compose `db` service. Its persistent volume is `nlp_book_recommendation_system_catalog-data`. Use [catalog transfer](notebooks/texts_scrapping/08-catalog-transfer.ipynb) to create a PostgreSQL custom-format backup or restore into a new database. Backups and raw datasets live under the ignored `data/` directory and can contain private research data. Do not publish them.
 
-On the source machine, run from the repository root with the container running.
-
-```powershell
-pwsh -File .\scripts\Backup-Catalog.ps1
-```
-
-On the destination, clone or copy the repository, start Docker Desktop and run `.\Start-Local.ps1`. Copy the dump and its checksum to the destination. Restore into a fresh database and point Compose at it.
-
-```powershell
-pwsh -File .\scripts\Restore-Catalog.ps1 -BackupPath 'D:\transfer\catalog.dump'
-# Set this in .env to persist the selection across sessions.
-$env:CATALOG_DATABASE = 'catalog_restored'
-docker compose up -d --force-recreate --wait db
-```
-
-The restore script refuses to reuse an existing database name. The original catalog stays intact. The restored catalog can reuse the saved vectors once the pinned BGE-M3 model weights are available on the destination.
-
-## Run the literary pilot
-
-Load the local LM Studio model as `bilingual-pilot` on port 1234. The sample and result files are private and belong under the ignored `data` folder. This run uses CPU stylometry and defers LIWC.
-
-```powershell
-New-Item -ItemType Directory -Force data/literary | Out-Null
-docker compose exec -T db python -m book_recommender.literary_repository sample | Set-Content data/literary/sample.json -Encoding utf8
-$env:PYTHONPATH = Join-Path (Get-Location).Path src
-python scripts/Run-LiteraryPilot.py data/literary/sample.json data/literary/pilot.json
-docker compose exec -T -e EMBEDDING_DEVICE=cpu -e BGE_MODEL_DIR=/data/runtime/bge-m3-5617a9f db python -m book_recommender.literary_repository persist literary/pilot.json
-```
-
-Set `BGE_MODEL_DIR` only when the pinned snapshot is present at that path. Otherwise omit the override so the encoder can use the configured model cache. Read a profile with `GET /v1/books/{book_id}/literary-profile?lang=ro&include_vectors=true`. The two vectors describe different signals. The style vector uses measured prose features from sampled passages. The theme vector encodes labels whose evidence passed the judge. An unsupported theme produces an empty vector field.
+The public metadata manifest in `public_data/` contains source bibliographic metadata and rights claims only. It has no review text, user history, or database IDs.
