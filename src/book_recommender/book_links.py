@@ -67,9 +67,7 @@ def import_book_links(engine, path):
                 ).values(verification=bindparam("p_verification"))
                 conn.execute(stmt, audited)
             reclassified = [{"p_work": r["work_id"], "p_url": r["url"], "p_kind": r["kind"],
-                             "p_scope": r["scope"]} for r in batch if r["verification"] is not None
-                            and (r["kind"] == "text" or
-                                 r["verification"].get("rights") == "copyright_or_permission_notice")]
+                             "p_scope": r["scope"]} for r in batch if r["verification"] is not None]
             if reclassified:
                 stmt = update(book_links).where(
                     book_links.c.work_id == bindparam("p_work"), book_links.c.url == bindparam("p_url"),
