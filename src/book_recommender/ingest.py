@@ -17,8 +17,20 @@ from .constants import PASSAGE_STEP_WORDS as CHUNK_STEP, PASSAGE_WORDS as CHUNK_
 from .book_links import link_record
 from .database.models import Edition, EditionSourceIdentifier, Work, WorkSourceIdentifier
 from .database.platform import book_links, documents, issues, passages, releases, reviews
+from .database.recommendations import descriptions, interactions
 from .jobs import checkpoint, enqueue, finish, lock_claim
+from .collection.research import DescriptionRecord, DescriptionSource, InteractionRecord, InteractionSource
+from .collection.sources import SourceSpec
 from .collection.sources import CatalogRecord, RejectedRecord, ReviewRecord, SOURCES, TextRecord
+
+
+IMPORT_SOURCES = {
+    **SOURCES,
+    "goodreads-descriptions": SourceSpec("goodreads", DescriptionSource(goodreads=True), "description", True),
+    "goodreads-interactions": SourceSpec("goodreads", InteractionSource(goodreads=True), "interaction", True),
+    "openlibrary-descriptions": SourceSpec("openlibrary", DescriptionSource(), "description", True),
+    "amazon-books-interactions": SourceSpec("amazon-books", InteractionSource(), "interaction", True),
+}
 
 
 def artifact_path(relative):
@@ -33,7 +45,7 @@ def artifact_path(relative):
 
 def register(conn, request):
     source = request["source"]
-    spec = SOURCES[source]
+    spec = IMPORT_SOURCES[source]
     permitted = request.get("review_use")
     if spec.approval_required and permitted not in {"academic", "authorized"}:
         raise ValueError("This source requires an explicit research-use approval")
@@ -139,6 +151,8 @@ def save_record(conn, spec, release_id, record):
         return record.reason
     if not record.external_id:
         return "Missing source ID"
+    if isinstance(record, (DescriptionRecord, InteractionRecord)):
+        return save_research_record(conn, spec, release_id, record)
     if isinstance(record, TextRecord):
         body = record.body.replace("\r\n", "\n").replace("\x00", "").strip()
         if not record.title or not body:
@@ -172,6 +186,43 @@ def save_record(conn, spec, release_id, record):
             ))
         return None
     raise TypeError("Unsupported source record type")
+
+
+def save_research_record(conn, spec, release_id, record):
+    edition_id = lookup(conn, EditionSourceIdentifier, spec.provider, record.book_id)
+    work_id = lookup(conn, WorkSourceIdentifier, spec.provider, record.book_id) if edition_id is None else None
+    if edition_id is None and work_id is None and record.isbn:
+        matches = conn.execute(select(Edition.id).where(Edition.isbn == record.isbn).limit(2)).scalars().all()
+        if len(matches) > 1:
+            return "Ambiguous ISBN match"
+        edition_id = next(iter(matches), None)
+    if edition_id is not None:
+        work_id = owning_work(conn, edition_id)
+    if isinstance(record, DescriptionRecord):
+        if not record.body or work_id is None:
+            return "Description lacks text or a verified catalog match"
+        conn.execute(upsert(descriptions).values(
+            release_id=release_id, external_id=record.external_id, work_id=work_id, edition_id=edition_id,
+            body=record.body, language_code=record.language, display_allowed=record.display_allowed,
+        ).on_conflict_do_nothing())
+    else:
+        if not record.reader_id:
+            return "Missing provider reader ID"
+        statement = upsert(interactions).values(
+            provider=spec.provider, external_id=record.external_id, release_id=release_id,
+            reader_id=sha256(f"{spec.provider}:{record.reader_id}".encode()).hexdigest(),
+            source_book_id=record.book_id, work_id=work_id, rating=record.rating,
+            occurred_at=record.occurred_at,
+        )
+        conn.execute(statement.on_conflict_do_update(
+            index_elements=[interactions.c.provider, interactions.c.external_id],
+            set_={field: statement.excluded[field] for field in (
+                "release_id", "reader_id", "source_book_id", "work_id", "rating", "occurred_at",
+            )},
+        ))
+        if work_id is None:
+            return "Interaction has no verified catalog match"
+    return None
 
 
 def bulk_reviews(conn, provider, release_id, group, *, require_book_text=False):
@@ -374,7 +425,7 @@ def run_import(engine, job):
     with path.open("rb") as stream:
         if file_digest(stream, "sha256").hexdigest() != release.sha256:
             raise ValueError("Artifact SHA-256 does not match the registered release")
-    spec = SOURCES[release.provider]
+    spec = IMPORT_SOURCES[release.provider]
     rows = islice(spec.adapter.records(path), job.next_row, None)
     counts, offset = Counter(job.counts), job.next_row
     for group in batched(rows, BATCH_SIZE):

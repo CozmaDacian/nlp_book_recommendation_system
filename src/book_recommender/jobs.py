@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from threading import Event, Thread
 from uuid import uuid4
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from .constants import JOB_LEASE as LEASE, MAX_JOB_ATTEMPTS as MAX_ATTEMPTS
@@ -33,8 +33,8 @@ def enqueue(conn, kind, payload, request_key):
 
 
 def claim(engine, kinds, *, job_id=None):
-    current = now()
     with engine.begin() as conn:
+        current = conn.execute(select(func.clock_timestamp())).scalar_one()
         scope = jobs.c.kind.in_(kinds)
         if job_id is not None:
             scope = and_(scope, jobs.c.id == job_id)

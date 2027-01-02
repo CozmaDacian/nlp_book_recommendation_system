@@ -4,6 +4,7 @@ from os import environ
 from alembic import context
 
 from book_recommender.database.database import create_database_engine
+from book_recommender.database import recommendations  # Register recommendation tables.
 from book_recommender.database.platform import metadata
 
 
