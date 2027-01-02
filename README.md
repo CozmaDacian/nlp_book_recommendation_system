@@ -68,6 +68,75 @@ Run the inventory with
 Add `--summary` for terminal output. It includes a Romanian, English, and
 unknown-language breakdown by review and description availability.
 
+## LightGCN research core
+
+Use the PostgreSQL catalog at migration `0008` or later. If the Goodreads
+inputs are missing, place the UCSD mystery/thriller/crime book and review
+archives under `data/goodreads`. Run these imports in order using the existing
+`book-recommender import SOURCE VERSION ARTIFACT` command.
+
+| SOURCE | ARTIFACT |
+| --- | --- |
+| `goodreads-catalog` | `goodreads/goodreads_books_mystery_thriller_crime.json.gz` |
+| `goodreads-descriptions` | `goodreads/goodreads_books_mystery_thriller_crime.json.gz` |
+| `goodreads-reviews` | `goodreads/goodreads_reviews_mystery_thriller_crime.json.gz` |
+| `goodreads-interactions` | `goodreads/goodreads_reviews_mystery_thriller_crime.json.gz` |
+
+For each import, use version `ucsd-mystery-thriller-crime-v1` and pass
+`--research-use academic`. Set `--source-url` and `--terms-url` to the
+[UCSD dataset page](https://cseweb.ucsd.edu/~jmcauley/datasets/goodreads.html).
+Use `book-recommender audit` for availability and `book-recommender
+lightgcn-graph` to count the Goodreads graph's readers, works and distinct positive edges.
+The commands use the configured `DATABASE_URL` and `DATA_DIR`.
+
+The model exposes sparse graph propagation and BPR loss in Python. Use
+`load_graph(connection, before=cutoff)` to build a historical graph, then
+construct `LightGCN(graph)`. Calling the model produces 64-dimensional reader
+and work tensors. Ratings of four or five create edges. Any observed rating
+excludes the work from that reader's negative samples. Books with no positive
+edges have no collaborative evidence.
+
+### Bilingual LightGCN experiments
+
+Install the `semantic` extra for BGE-M3 and mDeBERTa. Install the `language`
+extra and supply the fastText language identification model to detect language
+in reviews that Goodreads leaves untagged.
+
+```bash
+book-recommender lightgcn-features 123 456 \
+  --before 2017-01-01T00:00:00+00:00 \
+  --language-model /path/to/lid.176.ftz > work-features.json
+```
+
+The feature command emits separate description and review embeddings and a
+weighted shared content embedding. Its JSON also includes category scores,
+model revisions and source references. It selects one description per
+available English, Romanian or unknown language tag and up to 20 distinct
+reviews across rating groups. For chronological evaluation, use the same
+cutoff for `load_graph` and feature extraction. The review sample requires
+both the creation date and latest known edit to precede the cutoff.
+Descriptions are treated as static catalog metadata.
+
+Pass `--liwc-en` and `--liwc-ro` with local licensed dictionaries in the
+standard category/word `.dic` format. The Python adapter accepts a category
+alias map so equivalent labels can be aligned across different dictionary
+editions. The four sentiment scores are language-independent labels from one
+multilingual model. Their accuracy requires validation in each language.
+
+Use `book_recommender.recommender.scoring.compare_for_reader` with graph-aligned
+reader and work embeddings and the historical profiles returned by
+`FeatureExtractor.extract`. Pass the same weights and candidate set across
+experiments. Previously observed works are excluded, and each result includes
+its per-signal contributions.
+
+| Configuration | Added signals |
+| --- | --- |
+| E1 | LightGCN |
+| E2 | BGE-M3 descriptions and reviews |
+| E3 | Literary themes |
+| E4 | Review sentiment |
+| E5 | Available LIWC categories |
+
 ## Book links
 
 The `book_links` table associates source URLs with the existing book ID. Wikipedia links are references. Wikisource and Project Gutenberg links can point to a chapter or a book. A saved link can exist before any digitized text is imported locally.

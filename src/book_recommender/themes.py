@@ -39,19 +39,21 @@ class ThemeClassifier:
     def __init__(self):
         self.pipeline = None
 
-    def scores(self, texts, language, labels):
+    def scores(self, texts, language, labels, *, template=None):
         try:
             if self.pipeline is None:
                 import torch
                 from transformers import pipeline
 
+                local_model = environ.get("THEME_MODEL_DIR")
+                model_options = {} if local_model else {"revision": REVISION}
                 self.pipeline = pipeline(
-                    "zero-shot-classification", model=MODEL, revision=REVISION,
+                    "zero-shot-classification", model=local_model or MODEL, **model_options,
                     device=0 if torch.cuda.is_available() else -1, trust_remote_code=False,
                     model_kwargs={"use_safetensors": True},
                 )
             return self.pipeline(
-                texts, candidate_labels=labels, hypothesis_template=TEMPLATES[language],
+                texts, candidate_labels=labels, hypothesis_template=template or TEMPLATES[language],
                 multi_label=True, batch_size=8,
             )
         except (OSError, RuntimeError) as error:

@@ -2,6 +2,9 @@
 """Local commands for dataset imports, annotations, and semantic search."""
 
 import argparse
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
 from hashlib import file_digest
 import json
 from statistics import median
@@ -102,6 +105,39 @@ def evaluate(engine, args):
     }
 
 
+def extract_research_features(engine, args):
+    from .recommender.features import BGETextEncoder, FeatureExtractor, MultilingualClassifier
+    from .recommender.linguistic import FastTextLanguage, LIWCDictionary
+    from .recommender.repository import read_evidence
+    from .themes import ThemeClassifier
+
+    requested = set(args.signals)
+    backend = ThemeClassifier()
+    dictionaries = {
+        language: LIWCDictionary(path)
+        for language, path in (("en", args.liwc_en), ("ro", args.liwc_ro))
+        if path and "liwc" in requested
+    }
+    detector = FastTextLanguage(args.language_model) if args.language_model else None
+    extractor = FeatureExtractor(
+        semantic=BGETextEncoder() if "semantic" in requested else None,
+        themes=MultilingualClassifier(backend) if "themes" in requested else None,
+        sentiment=MultilingualClassifier(backend, sentiment=True) if "sentiment" in requested else None,
+        dictionaries=dictionaries, detect=detector,
+    )
+    profiles = {}
+    for work_id in dict.fromkeys(args.work_ids):
+        with engine.connect() as conn:
+            evidence = read_evidence(conn, work_id, before=args.before, review_limit=args.review_limit)
+        profiles[work_id] = {key: asdict(value) for key, value in extractor.extract(evidence).items()}
+    return {
+        "before": args.before.isoformat() if args.before else None,
+        "descriptions_treated_as_static": True,
+        "language_detector": detector.version if detector else None,
+        "works": profiles,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -113,6 +149,16 @@ def main():
     source.add_argument("--terms-url", required=True)
     source.add_argument("--research-use", choices=REVIEW_USES)
     commands.add_parser("audit").add_argument("--summary", action="store_true")
+    commands.add_parser("lightgcn-graph", help="Inspect the graph built from mapped, dated Goodreads interactions")
+    features = commands.add_parser("lightgcn-features", help="Extract historical Goodreads work features")
+    features.add_argument("work_ids", nargs="+", type=int)
+    features.add_argument("--before", type=datetime.fromisoformat)
+    features.add_argument("--review-limit", type=int, default=20)
+    features.add_argument("--signals", nargs="+", choices=("semantic", "themes", "sentiment", "liwc"),
+                          default=("semantic", "themes", "sentiment", "liwc"))
+    features.add_argument("--language-model", type=Path)
+    features.add_argument("--liwc-en", type=Path)
+    features.add_argument("--liwc-ro", type=Path)
     commands.add_parser("embed")
     commands.add_parser("infer-themes")
     commands.add_parser("index")
@@ -132,6 +178,19 @@ def main():
             if args.summary:
                 print(audit_summary(result))
                 return
+        elif args.command == "lightgcn-graph":
+            from .recommender.repository import load_graph
+
+            with engine.connect() as conn:
+                graph = load_graph(conn)
+            result = {
+                "readers": len(graph.readers),
+                "catalog_works": len(graph.works),
+                "works_with_positive_edges": graph.edges[:, 1].unique().numel(),
+                "positive_reader_work_pairs": len(graph.edges),
+            }
+        elif args.command == "lightgcn-features":
+            result = extract_research_features(engine, args)
         elif args.command == "index":
             result = create_index(engine, BGE_MODEL)
         elif args.command == "evaluate":

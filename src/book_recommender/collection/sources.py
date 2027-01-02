@@ -256,7 +256,7 @@ class JSONReviews:
                     yield ReviewRecord(
                         clean(row.get("review_id")), clean(row.get("review_text")),
                         clean(row.get("book_id")) or None, language(row.get("language")),
-                        float(row["rating"]) if row.get("rating") else None,
+                        float(row.get("rating") or 0) or None,
                         reviewed_at=datetime.strptime(
                             row["date_added"], "%a %b %d %H:%M:%S %z %Y"
                         ) if row.get("date_added") else None,

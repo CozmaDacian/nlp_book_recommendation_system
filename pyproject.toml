@@ -22,7 +22,8 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=8.3,<10", "httpx>=0.28,<1"]
-semantic = ["torch>=2.8,<3", "transformers>=4.53,<5", "sentencepiece>=0.2,<1"]
+language = ["fasttext-wheel>=0.9.2,<1"]
+semantic = ["torch>=2.8,<3", "transformers>=4.53,<5", "sentencepiece>=0.2,<1", "protobuf>=4,<8"]
 
 [project.scripts]
 book-recommender = "book_recommender.cli:main"

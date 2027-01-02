@@ -151,8 +151,6 @@ def save_record(conn, spec, release_id, record):
         return record.reason
     if not record.external_id:
         return "Missing source ID"
-    if isinstance(record, (DescriptionRecord, InteractionRecord)):
-        return save_research_record(conn, spec, release_id, record)
     if isinstance(record, TextRecord):
         body = record.body.replace("\r\n", "\n").replace("\x00", "").strip()
         if not record.title or not body:
@@ -188,41 +186,67 @@ def save_record(conn, spec, release_id, record):
     raise TypeError("Unsupported source record type")
 
 
-def save_research_record(conn, spec, release_id, record):
-    edition_id = lookup(conn, EditionSourceIdentifier, spec.provider, record.book_id)
-    work_id = lookup(conn, WorkSourceIdentifier, spec.provider, record.book_id) if edition_id is None else None
-    if edition_id is None and work_id is None and record.isbn:
-        matches = conn.execute(select(Edition.id).where(Edition.isbn == record.isbn).limit(2)).scalars().all()
-        if len(matches) > 1:
-            return "Ambiguous ISBN match"
-        edition_id = next(iter(matches), None)
-    if edition_id is not None:
-        work_id = owning_work(conn, edition_id)
-    if isinstance(record, DescriptionRecord):
-        if not record.body or work_id is None:
-            return "Description lacks text or a verified catalog match"
-        conn.execute(upsert(descriptions).values(
-            release_id=release_id, external_id=record.external_id, work_id=work_id, edition_id=edition_id,
-            body=record.body, language_code=record.language, display_allowed=record.display_allowed,
-        ).on_conflict_do_nothing())
-    else:
-        if not record.reader_id:
-            return "Missing provider reader ID"
-        statement = upsert(interactions).values(
-            provider=spec.provider, external_id=record.external_id, release_id=release_id,
-            reader_id=sha256(f"{spec.provider}:{record.reader_id}".encode()).hexdigest(),
-            source_book_id=record.book_id, work_id=work_id, rating=record.rating,
-            occurred_at=record.occurred_at,
-        )
+def bulk_research(conn, spec, release_id, group):
+    keys = {record.book_id for record in group if isinstance(record, (DescriptionRecord, InteractionRecord))}
+    source_editions = EditionSourceIdentifier.__table__
+    linked = {key: (edition, work) for key, edition, work in conn.execute(
+        select(source_editions.c.external_id, Edition.id, Edition.work_id)
+        .join(Edition, Edition.id == source_editions.c.edition_id)
+        .where(source_editions.c.source == spec.provider, source_editions.c.external_id.in_(keys))
+    )}
+    source_works = WorkSourceIdentifier.__table__
+    work_links = dict(conn.execute(select(source_works.c.external_id, source_works.c.work_id).where(
+        source_works.c.source == spec.provider, source_works.c.external_id.in_(keys - linked.keys())
+    )).tuples().all())
+    failures, values = {}, []
+    for index, record in enumerate(group):
+        if isinstance(record, RejectedRecord):
+            failures[index] = record.reason
+            continue
+        if not record.external_id:
+            failures[index] = "Missing source ID"
+            continue
+        edition_id, work_id = linked.get(record.book_id, (None, work_links.get(record.book_id)))
+        if work_id is None and record.isbn:
+            matches = conn.execute(select(Edition.id, Edition.work_id).where(
+                Edition.isbn == record.isbn
+            ).limit(2)).all()
+            if len(matches) > 1:
+                failures[index] = "Ambiguous ISBN match"
+                continue
+            if matches:
+                edition_id, work_id = matches[0]
+        if isinstance(record, DescriptionRecord):
+            if not record.body or work_id is None:
+                failures[index] = "Description lacks text or a verified catalog match"
+                continue
+            values.append(dict(
+                release_id=release_id, external_id=record.external_id, work_id=work_id, edition_id=edition_id,
+                body=record.body, language_code=record.language, display_allowed=record.display_allowed,
+            ))
+        else:
+            if not record.reader_id:
+                failures[index] = "Missing provider reader ID"
+                continue
+            values.append(dict(
+                provider=spec.provider, external_id=record.external_id, release_id=release_id,
+                reader_id=sha256(f"{spec.provider}:{record.reader_id}".encode()).hexdigest(),
+                source_book_id=record.book_id, work_id=work_id, rating=record.rating,
+                occurred_at=record.occurred_at,
+            ))
+            if work_id is None:
+                failures[index] = "Interaction has no verified catalog match"
+    if values and spec.kind == "description":
+        conn.execute(upsert(descriptions).on_conflict_do_nothing(), values)
+    elif values:
+        statement = upsert(interactions)
         conn.execute(statement.on_conflict_do_update(
             index_elements=[interactions.c.provider, interactions.c.external_id],
             set_={field: statement.excluded[field] for field in (
                 "release_id", "reader_id", "source_book_id", "work_id", "rating", "occurred_at",
             )},
-        ))
-        if work_id is None:
-            return "Interaction has no verified catalog match"
-    return None
+        ), values)
+    return failures
 
 
 def bulk_reviews(conn, provider, release_id, group, *, require_book_text=False):
@@ -439,6 +463,8 @@ def run_import(engine, job):
                     conn, spec.provider, release.id, group,
                     require_book_text=release.provider in {"amazon-books-paired-reviews", "goodreads-paired-reviews"},
                 )
+            elif spec.kind in {"description", "interaction"}:
+                failures = bulk_research(conn, spec, release.id, group)
             elif spec.provider == "openlibrary":
                 failures = bulk_catalog(
                     conn, group, provider=spec.provider, editions=release.provider == "openlibrary-editions"
@@ -456,7 +482,7 @@ def run_import(engine, job):
                     else save_record(conn, spec, release.id, record)
                 )
                 if reason:
-                    label = "unmatched" if reason == "Review has no verified catalog match" else "rejected"
+                    label = "unmatched" if reason.endswith("has no verified catalog match") else "rejected"
                     counts[label] += 1
                     batch_issues.append({
                         "job_id": job.id, "row_number": offset,

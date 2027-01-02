@@ -54,6 +54,11 @@ def collect_audit(conn):
                count(*) FILTER (WHERE work_id IS NOT NULL AND occurred_at IS NOT NULL) -
                    count(DISTINCT (provider,reader_id,work_id,occurred_at,rating)) FILTER
                    (WHERE work_id IS NOT NULL AND occurred_at IS NOT NULL) AS duplicate_events,
+               count(DISTINCT work_id) FILTER (
+                   WHERE occurred_at IS NOT NULL AND rating>=4) AS works_with_positive_edges,
+               count(DISTINCT (provider, reader_id, work_id)) FILTER (
+                   WHERE work_id IS NOT NULL AND occurred_at IS NOT NULL
+                   AND rating>=4) AS distinct_positive_pairs,
                (SELECT count(*) FROM (
                    SELECT provider, reader_id FROM research_interactions
                    WHERE work_id IS NOT NULL AND occurred_at IS NOT NULL AND rating>=4
@@ -81,6 +86,9 @@ def audit_summary(report):
              f"{totals['works']} works, {totals['editions']} editions, {totals['descriptions']} descriptions",
              f"{totals['linked_reviews']} linked reviews, {totals['unlinked_reviews']} unlinked reviews",
              f"{totals['passages']} passages, {totals['active_passage_embeddings']} active passage vectors"]
+    edges = report["interactions"]
+    lines.append(f"{edges['distinct_positive_pairs']} distinct dated positive reader–work pairs"
+                 f" across {edges['works_with_positive_edges']} works")
     for lang in ("ro", "en", "und"):
         rows = [row for row in report["coverage"] if row["lang"] == lang]
         lines.append(f"{lang}: {sum(r['works'] for r in rows)} works; "

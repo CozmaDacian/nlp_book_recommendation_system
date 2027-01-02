@@ -7,7 +7,7 @@ WORKDIR /app
 FROM base AS inference-deps
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
 RUN python -m pip install --no-cache-dir --index-url "$TORCH_INDEX" 'torch==2.8.0' \
- && python -m pip install --no-cache-dir 'transformers>=4.53,<5' 'sentencepiece>=0.2,<1'
+ && python -m pip install --no-cache-dir 'transformers>=4.53,<5' 'sentencepiece>=0.2,<1' 'protobuf>=4,<8'
 
 COPY pyproject.toml README.md ./
 COPY src/ src/
