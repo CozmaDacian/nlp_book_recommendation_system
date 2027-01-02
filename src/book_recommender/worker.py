@@ -7,11 +7,13 @@ from .constants import EMBEDDING_BATCH_SIZE
 from .embeddings import EmbeddingServiceError, run_build
 from .ingest import run_import
 from .jobs import LostClaim, claim, fail, heartbeat
+from .themes import ThemeClassifier, run_themes
 
 log = logging.getLogger(__name__)
 
 
-def process_one(engine, embedder, *, kinds=("import", "embed"), batch_size=EMBEDDING_BATCH_SIZE, job_id=None):
+def process_one(engine, embedder, *, kinds=("import", "embed", "themes"), batch_size=EMBEDDING_BATCH_SIZE,
+                job_id=None, theme_classifier=None):
     job = claim(engine, kinds, job_id=job_id)
     if job is None:
         return False
@@ -20,6 +22,8 @@ def process_one(engine, embedder, *, kinds=("import", "embed"), batch_size=EMBED
         with heartbeat(engine, job):
             if job.kind == "import":
                 run_import(engine, job)
+            elif job.kind == "themes":
+                run_themes(engine, job, embedder, theme_classifier or ThemeClassifier())
             else:
                 run_build(engine, job, embedder, batch_size)
         log.info("Completed job %s", job.id)

@@ -27,6 +27,47 @@ Open [FastAPI docs](http://127.0.0.1:8080/docs) and choose **Try it out**. The A
 
 For catalog and review pages, pass the returned `next_cursor` as `after`. Semantic search returns one ranked page. The first semantic search can take longer while BGE-M3 loads. The same pinned model revision and passage format allow the app to reuse existing vectors.
 
+## Theme labels and embeddings from book text
+
+After importing Romanian and English book texts, run:
+
+```powershell
+docker compose exec db gosu postgres python -m book_recommender.cli infer-themes
+```
+
+The job downloads the pinned
+[multilingual mDeBERTa model](https://huggingface.co/MoritzLaurer/mDeBERTa-v3-base-mnli-xnli/tree/8adb042d524ecd5c26d3e3ba0e3fbcf7e2d0864c)
+and scores a versioned bilingual theme vocabulary against representative
+passages. The pinned BGE-M3 encoder embeds the passages that support those
+labels. Generated profiles and catalog themes remain separately identifiable.
+The confidence threshold is a pilot setting that needs evaluation on both languages.
+
+Use `GET /v1/books/{book_id}/themes?lang=ro&include_vectors=true` to see labels,
+supporting passage IDs, and the optional pooled theme vector. The endpoint
+reports whether the source was an excerpt. Theme inference does not change
+ranking weights.
+
+## Similar-book recommendations
+
+After importing texts and running the existing `embed` job, call
+`GET /v1/books/{book_id}/similar?lang=ro` or send a request to
+`POST /v1/recommendations`:
+
+```json
+{"liked_ids":[123,456],"excluded_ids":[789],"lang":"ro","limit":10}
+```
+
+The ranker pools actual book-passage embeddings by work and blends that ranking
+with shared themes and genres. Each liked work contributes one vector regardless
+of its passage count. An unreviewed work without a synopsis can be retrieved
+from its passages. A work without embedded text can still match catalog labels.
+The response gives the evidence that contributed to each recommendation.
+
+Run the inventory with
+`docker compose exec db python -m book_recommender.cli audit`.
+Add `--summary` for terminal output. It includes a Romanian, English, and
+unknown-language breakdown by review and description availability.
+
 ## Book links
 
 The `book_links` table associates source URLs with the existing book ID. Wikipedia links are references. Wikisource and Project Gutenberg links can point to a chapter or a book. A saved link can exist before any digitized text is imported locally.

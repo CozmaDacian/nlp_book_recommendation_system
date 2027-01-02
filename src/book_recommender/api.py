@@ -3,8 +3,11 @@
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from pydantic import BaseModel, Field, PositiveInt
+from .database.recommendations import descriptions
+from .recommend import RANKER_VERSION, rank_works
 from sqlalchemy import Text, cast, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
 
@@ -19,6 +22,7 @@ from .database.platform import book_details, book_links, documents, embeddings_b
 
 from .embeddings import BGEEmbedder, EmbeddingServiceError, current_build, encode_checked
 from .collection.sources import language
+from .themes import VERSION as THEME_PROFILE_VERSION
 
 Limit = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
 embedder = BGEEmbedder()
@@ -206,7 +210,53 @@ def book(book_id: int, conn: Database):
     row = conn.execute(book_rows().where(Work.id == book_id)).mappings().one_or_none()
     if row is None:
         raise HTTPException(404, "Book not found")
-    return book_item(row)
+    visible = conn.execute(select(
+        descriptions.c.body.label("text"), descriptions.c.language_code.label("language"),
+        releases.c.provider.label("source"), descriptions.c.edition_id,
+    ).join(releases, releases.c.id == descriptions.c.release_id).where(
+        descriptions.c.work_id == book_id, descriptions.c.display_allowed.is_(True)
+    ).order_by(descriptions.c.release_id.desc(), descriptions.c.external_id)).mappings()
+    return {**book_item(row), "descriptions": [dict(item) for item in visible]}
+
+
+class RecommendationRequest(BaseModel):
+    liked_ids: list[PositiveInt] = Field(min_length=1, max_length=10)
+    excluded_ids: list[PositiveInt] = Field(default_factory=list, max_length=500)
+    lang: str | None = Field(default=None, max_length=32)
+    genre: str | None = Field(default=None, max_length=150)
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+@app.post("/v1/recommendations")
+def recommendations(request: RecommendationRequest, conn: Database):
+    return recommended_books(conn, request)
+
+
+@app.get("/v1/books/{book_id}/similar")
+def similar_books(
+    book_id: Annotated[int, Path(gt=0)], conn: Database, lang: str | None = None,
+    genre: str | None = None, limit: Annotated[int, Query(ge=1, le=50)] = 10,
+):
+    return recommended_books(conn, RecommendationRequest(
+        liked_ids=[book_id], lang=lang, genre=genre, limit=limit
+    ))
+
+
+def recommended_books(conn, request):
+    liked = set(request.liked_ids)
+    seeds = [book_item(row) for row in conn.execute(
+        book_rows().where(Work.id.in_(liked))
+    ).mappings()]
+    if len(seeds) != len(liked):
+        raise HTTPException(404, "A liked book was not found")
+    lang = language(request.lang)
+    filters = book_filters(None, None, lang, request.genre, None)
+    candidates = [book_item(row) for row in conn.execute(
+        book_rows().where(Work.id.not_in(liked.union(request.excluded_ids)), *filters)
+    ).mappings()]
+    return {"ranker_version": RANKER_VERSION, "items": rank_works(
+        conn, seeds, candidates, lang, request.limit
+    )}
 
 
 @app.get("/v1/books/{book_id}/text")
@@ -231,6 +281,34 @@ def book_text(book_id: int, conn: Database, lang: str | None = None):
         end = max(end, chunk.end_char)
     return {"book_id": book_id, "language": document.language_code,
             "is_excerpt": document.is_excerpt, "text": "".join(parts)}
+
+
+@app.get("/v1/books/{book_id}/themes")
+def book_themes(book_id: int, conn: Database, lang: str | None = None, include_vectors: bool = False):
+    row = conn.execute(book_rows().where(Work.id == book_id)).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404, "Book not found")
+    columns = [literary_profiles.c.result, documents.c.id.label("document_id")]
+    if include_vectors:
+        columns.append(literary_profiles.c.theme_vector)
+    stmt = select(*columns).select_from(literary_profiles).join(
+        documents, documents.c.id == literary_profiles.c.document_id
+    ).join(Edition, Edition.id == documents.c.edition_id).where(
+        Edition.work_id == book_id, literary_profiles.c.version == THEME_PROFILE_VERSION
+    ).distinct(documents.c.language_code).order_by(
+        documents.c.language_code, documents.c.is_excerpt, documents.c.id.desc()
+    )
+    if lang:
+        stmt = stmt.where(documents.c.language_code == language(lang))
+    profiles = []
+    for item in conn.execute(stmt).mappings():
+        result = {**item["result"], "document_id": item["document_id"]}
+        if include_vectors:
+            vector = item["theme_vector"]
+            result["theme_vector"] = list(vector) if vector is not None else None
+        profiles.append(result)
+    return {"book_id": book_id, "catalog_themes": book_item(row)["themes"],
+            "profile_version": THEME_PROFILE_VERSION, "profiles": profiles}
 
 
 @app.get("/v1/books/{book_id}/literary-profile")

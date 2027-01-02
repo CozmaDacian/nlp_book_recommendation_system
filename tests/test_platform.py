@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select, update
 
 from book_recommender import api
+from book_recommender.audit import collect_audit
 from book_recommender.book_links import import_book_links, seed_gutenberg_links
 from book_recommender.cli import create_index
 from book_recommender.constants import BGE_DIMENSIONS, BGE_MODEL, STYLE_DIMENSIONS
@@ -18,6 +19,7 @@ from book_recommender.embeddings import enqueue_build
 from book_recommender.ingest import register
 from book_recommender.jobs import LostClaim, claim, enqueue, lock_claim, now
 from book_recommender.metadata import apply_annotations, backfill
+from book_recommender.themes import enqueue_themes
 from book_recommender.worker import process_one
 
 
@@ -166,6 +168,38 @@ def test_imports_rest_and_bilingual_vector_builds(catalog_engine, alembic_config
             hits = client.get("/v1/books", params={"mode": "semantic", "q": query, "lang": lang})
             assert hits.status_code == 200, hits.text
             assert {tuple(row["languages"]) for row in hits.json()["items"]} == {(lang,)}
+        class FixtureThemeClassifier:
+            def scores(self, texts, language, labels):
+                return [{"labels": labels, "scores": [
+                    0.9 if label in {"family relationships", "relațiile de familie"} else 0.1
+                    for label in labels
+                ]} for _ in texts]
+
+        with catalog_engine.begin() as conn:
+            theme_job = enqueue_themes(conn)
+        assert process_one(catalog_engine, fake, job_id=theme_job.id,
+                           theme_classifier=FixtureThemeClassifier())
+        with catalog_engine.begin() as conn:
+            assert enqueue_themes(conn).status == "succeeded"
+        theme_url = f"/v1/books/{novel['id']}/themes"
+        theme_result = client.get(theme_url, params={"lang": "ro", "include_vectors": True})
+        assert theme_result.status_code == 200, theme_result.text
+        theme_profile, = theme_result.json()["profiles"]
+        assert theme_profile["themes"][0]["id"] == "family"
+        assert len(theme_profile["theme_vector"]) == BGE_DIMENSIONS
+        assert "theme_vector" not in client.get(theme_url).json()["profiles"][0]
+        assert client.get(theme_url, params={"lang": "en"}).json()["profiles"] == []
+        english = client.get("/v1/books", params={"lang": "en"}).json()["items"]
+        matching = client.get(f"/v1/books/{novel['id']}/similar", params={"lang": "en"})
+        assert matching.status_code == 200, matching.text
+        matches = matching.json()["items"]
+        assert matches
+        assert {book["id"] for book in matches} <= {book["id"] for book in english}
+        assert all({"kind": "similar_book_passages"} in book["reasons"] for book in matches)
+        excluded = client.post("/v1/recommendations", json={
+            "liked_ids": [novel["id"]], "excluded_ids": [book["id"] for book in matches], "lang": "en",
+        })
+        assert excluded.status_code == 200 and excluded.json()["items"] == []
         catalog = tmp_path / "gutenberg.csv"
         catalog.write_text("Text#,Type,Issued,Title,Language\n123,Text,2000-01-01,Fixture Ebook,en\n",
                            encoding="utf-8")
@@ -180,6 +214,10 @@ def test_imports_rest_and_bilingual_vector_builds(catalog_engine, alembic_config
     with catalog_engine.connect() as conn:
         assert len(conn.execute(select(active_builds)).all()) == 1
         assert len(conn.execute(select(passages)).all()) == 2
+        report = collect_audit(conn)
+        assert report['migration'] == '0008'
+        assert report['totals']['active_passage_embeddings'] == 2
+        assert sum(row['works'] for row in report['coverage'] if row['lang'] == 'ro') >= 1
 
 
 def test_bulk_catalog_updates_preserve_ids(catalog_engine, alembic_config):

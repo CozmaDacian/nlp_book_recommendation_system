@@ -14,9 +14,11 @@ from .constants import BGE_MODEL, MAX_PAGE_SIZE, REVIEW_USES
 from .database.database import create_database_engine
 from .database.platform import jobs, vectors
 from .embeddings import BGEEmbedder, current_build, encode_checked, enqueue_build, retrieve
-from .ingest import artifact_path, register
+from .audit import audit_summary, collect_audit
+from .ingest import IMPORT_SOURCES, artifact_path, register
 from .metadata import apply_annotations, backfill
-from .collection.sources import SOURCES, json_records, language
+from .collection.sources import json_records, language
+from .themes import enqueue_themes
 from .worker import process_one
 
 
@@ -104,13 +106,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     source = commands.add_parser("import")
-    source.add_argument("source", choices=SOURCES)
+    source.add_argument("source", choices=IMPORT_SOURCES)
     source.add_argument("version")
     source.add_argument("artifact")
     source.add_argument("--source-url", required=True)
     source.add_argument("--terms-url", required=True)
     source.add_argument("--research-use", choices=REVIEW_USES)
+    commands.add_parser("audit").add_argument("--summary", action="store_true")
     commands.add_parser("embed")
+    commands.add_parser("infer-themes")
     commands.add_parser("index")
     commands.add_parser("backfill")
     commands.add_parser("annotate").add_argument("file")
@@ -122,7 +126,13 @@ def main():
     args = parser.parse_args()
     engine = create_database_engine()
     try:
-        if args.command == "index":
+        if args.command == "audit":
+            with engine.connect() as conn:
+                result = collect_audit(conn)
+            if args.summary:
+                print(audit_summary(result))
+                return
+        elif args.command == "index":
             result = create_index(engine, BGE_MODEL)
         elif args.command == "evaluate":
             result = evaluate(engine, args)
@@ -136,10 +146,12 @@ def main():
             result = {"links_added": seed_gutenberg_links(engine)}
         else:
             with engine.begin() as conn:
-                job = (
-                    import_release(conn, args) if args.command == "import"
-                    else enqueue_build(conn, BGE_MODEL)
-                )
+                if args.command == "import":
+                    job = import_release(conn, args)
+                elif args.command == "infer-themes":
+                    job = enqueue_themes(conn)
+                else:
+                    job = enqueue_build(conn, BGE_MODEL)
             if job.status != "succeeded":
                 process_one(engine, BGEEmbedder(), kinds=(job.kind,), job_id=job.id)
             with engine.connect() as conn:
